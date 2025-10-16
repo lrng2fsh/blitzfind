@@ -1,4 +1,4 @@
-// blitzfind.cpp
+﻿// blitzfind.cpp
 // Build (MSVC x64):  cl /O2 /std:c++20 /EHsc /MP blitzfind.cpp
 // Build (GCC/Clang): g++ -O3 -std=c++20 -pthread blitzfind.cpp -o blitzfind
 
@@ -39,26 +39,30 @@
 namespace fs = std::filesystem;
 using Steady = std::chrono::steady_clock;
 
+// ---------------- Version ----------------
+static constexpr const char* BLITZFIND_NAME    = "blitzfind";
+static constexpr const char* BLITZFIND_VERSION = "v1.2.0";
+
 // ------------ Small utilities ------------
 static inline std::string to_lower(std::string s) {
     std::transform(s.begin(), s.end(), s.begin(),
-        [](unsigned char c) { return std::tolower(c); });
+                   [](unsigned char c){ return std::tolower(c); });
     return s;
 }
 
 static std::regex wildcard_to_regex(const std::string& pat, bool icase) {
-    std::string rx; rx.reserve(pat.size() * 2);
+    std::string rx; rx.reserve(pat.size()*2);
     rx.push_back('^');
     for (char c : pat) {
         switch (c) {
-        case '*': rx += ".*"; break;
-        case '?': rx += "."; break;
-        case '.': rx += "\\."; break;
-        case '\\': rx += "\\\\"; break;
-        case '+': case '(': case ')': case '{': case '}':
-        case '^': case '$': case '|': case '[': case ']':
-            rx.push_back('\\'); rx.push_back(c); break;
-        default: rx.push_back(c);
+            case '*': rx += ".*"; break;
+            case '?': rx += "."; break;
+            case '.': rx += "\\."; break;
+            case '\\': rx += "\\\\"; break;
+            case '+': case '(': case ')': case '{': case '}':
+            case '^': case '$': case '|': case '[': case ']':
+                rx.push_back('\\'); rx.push_back(c); break;
+            default: rx.push_back(c);
         }
     }
     rx.push_back('$');
@@ -85,7 +89,7 @@ public:
     }
     bool pop(T& out) {
         std::unique_lock<std::mutex> lk(m_);
-        cv_.wait(lk, [&] { return !q_.empty() || done_; });
+        cv_.wait(lk, [&]{ return !q_.empty() || done_; });
         if (q_.empty()) return false;
         out = std::move(q_.front());
         q_.pop();
@@ -102,7 +106,7 @@ private:
     std::mutex m_;
     std::condition_variable cv_;
     std::queue<T> q_;
-    bool done_{ false };
+    bool done_{false};
 };
 
 // ------------ Thread pool ------------
@@ -111,19 +115,19 @@ public:
     explicit ThreadPool(size_t n) : stop_(false) {
         if (n == 0) n = std::max<size_t>(1, std::thread::hardware_concurrency());
         for (size_t i = 0; i < n; ++i) {
-            workers_.emplace_back([this] {
+            workers_.emplace_back([this]{
                 for (;;) {
                     std::function<void()> task;
                     {
                         std::unique_lock<std::mutex> lk(m_);
-                        cv_.wait(lk, [&] { return stop_ || !tasks_.empty(); });
+                        cv_.wait(lk, [&]{ return stop_ || !tasks_.empty(); });
                         if (stop_ && tasks_.empty()) return;
                         task = std::move(tasks_.front());
                         tasks_.pop();
                     }
                     task();
                 }
-                });
+            });
         }
     }
     ~ThreadPool() {
@@ -154,12 +158,12 @@ private:
 struct ContentSearchConfig {
     std::string needle;
     std::string needle_lc;
-    bool case_insensitive{ false };
-    size_t chunk_size{ 1 << 20 };                 // default 1 MiB
-    size_t max_file_bytes{ 0 };                 // 0 = unlimited
-    bool text_only{ false };                    // skip likely-binary files
-    bool use_mmap{ false };                     // mmap small/medium files
-    size_t mmap_max_bytes{ 64ull << 20 };         // default 64 MiB
+    bool case_insensitive{false};
+    size_t chunk_size{1<<20};                 // default 1 MiB
+    size_t max_file_bytes{0};                 // 0 = unlimited
+    bool text_only{false};                    // skip likely-binary files
+    bool use_mmap{false};                     // mmap small/medium files
+    size_t mmap_max_bytes{64ull<<20};         // default 64 MiB
 };
 
 // Binary sniff (first 8 KiB)
@@ -200,33 +204,31 @@ static bool file_contains_needle(const fs::path& file, const ContentSearchConfig
                 size_t take = std::min(step, len - off);
                 tmp.assign(base + off, base + off + take);
                 std::transform(tmp.begin(), tmp.end(), tmp.begin(),
-                    [](unsigned char c) { return std::tolower(c); });
+                               [](unsigned char c){ return std::tolower(c); });
 #if __cpp_lib_boyer_moore_searcher
                 if (std::search(tmp.begin(), tmp.end(), searcher) != tmp.end()) return true;
 #else
                 if (std::search(tmp.begin(), tmp.end(), needle.begin(), needle.end()) != tmp.end()) return true;
 #endif
-                if (take > needle.size() - 1 && off + take < len) {
-                    off += take - (needle.size() - 1); // overlap
-                }
-                else break;
+                if (take > needle.size()-1 && off + take < len) {
+                    off += take - (needle.size()-1); // overlap
+                } else break;
             }
             return false;
-        }
-        else {
+        } else {
 #if __cpp_lib_boyer_moore_searcher
             return std::search(base, base + len, searcher) != base + len;
 #else
             return std::search(base, base + len, needle.begin(), needle.end()) != base + len;
 #endif
         }
-        };
+    };
 
     // --- Fast path: mmap for medium files ---
     if (cfg.use_mmap && fsize <= cfg.mmap_max_bytes) {
 #if defined(_WIN32)
         HANDLE hFile = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
-            OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+                                   OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
         if (hFile == INVALID_HANDLE_VALUE) return false;
         HANDLE hMap = CreateFileMappingW(hFile, nullptr, PAGE_READONLY, 0, 0, nullptr);
         if (!hMap) { CloseHandle(hFile); return false; }
@@ -280,7 +282,7 @@ static bool file_contains_needle(const fs::path& file, const ContentSearchConfig
         in.seekg(0, std::ios::beg);
     }
 
-    const size_t overlap = needle.size() ? (needle.size() - 1) : 0;
+    const size_t overlap = needle.size() ? (needle.size()-1) : 0;
     std::vector<char> buf(cfg.chunk_size + overlap);
     std::string prev_tail;
 
@@ -296,18 +298,17 @@ static bool file_contains_needle(const fs::path& file, const ContentSearchConfig
         if (cfg.case_insensitive) {
             std::string haystack(buf.data(), buf.data() + len);
             std::transform(haystack.begin(), haystack.end(), haystack.begin(),
-                [](unsigned char c) { return std::tolower(c); });
+                           [](unsigned char c){ return std::tolower(c); });
 #if __cpp_lib_boyer_moore_searcher
             if (std::search(haystack.begin(), haystack.end(), searcher) != haystack.end()) return true;
 #else
             if (std::search(haystack.begin(), haystack.end(), needle.begin(), needle.end()) != haystack.end()) return true;
 #endif
-        }
-        else {
+        } else {
 #if __cpp_lib_boyer_moore_searcher
-            if (std::search(buf.data(), buf.data() + len, searcher) != buf.data() + len) return true;
+            if (std::search(buf.data(), buf.data()+len, searcher) != buf.data()+len) return true;
 #else
-            if (std::search(buf.data(), buf.data() + len, needle.begin(), needle.end()) != buf.data() + len) return true;
+            if (std::search(buf.data(), buf.data()+len, needle.begin(), needle.end()) != buf.data()+len) return true;
 #endif
         }
 
@@ -323,104 +324,103 @@ static bool file_contains_needle(const fs::path& file, const ContentSearchConfig
 struct Args {
     fs::path root;
     std::optional<std::string> name_pattern; // wildcard by default
-    bool name_is_regex{ false };
-    bool name_icase{ true };
+    bool name_is_regex{false};
+    bool name_icase{true};
 
     std::optional<std::string> content;      // substring needle
-    bool content_icase{ false };
+    bool content_icase{false};
 
     std::set<std::string> exts;              // filter extensions
-    size_t threads{ std::max(1u, std::thread::hardware_concurrency()) };
-    size_t max_bytes{ 0 };                      // skip files larger than N bytes
-    bool follow_symlinks{ false };
-    bool no_spinner{ false };
+    size_t threads{std::max(1u, std::thread::hardware_concurrency())};
+    size_t max_bytes{0};                      // skip files larger than N bytes
+    bool follow_symlinks{false};
+    bool no_spinner{false};
 
     // Performance options
-    bool text_only{ false };
-    size_t chunk_bytes{ 1 << 20 };
-    bool mmap{ false };
-    size_t mmap_max_bytes{ 64ull << 20 };
+    bool text_only{false};
+    size_t chunk_bytes{1<<20};
+    bool mmap{false};
+    size_t mmap_max_bytes{64ull<<20};
 
-    bool show_help{ false };
+    bool show_help{false};
+    bool show_version{false};
 };
 
 static void usage(const char* exe) {
     std::cerr <<
-        "blitzfind � fast multi-threaded filename & content finder\n"
-        "\n"
-        "Usage:\n"
-        "  " << exe << " <root> [options]\n"
-        "\n"
-        "Core options:\n"
-        "  -n <pattern>         Filename match using wildcards (*, ?) � case-insensitive by default\n"
-        "                       Example: -n \"*.cpp\"\n"
-        "  --nre <regex>        Filename match using ECMAScript regex\n"
-        "                       Example: --nre \"^report_[0-9]+\\.csv$\"\n"
-        "  --ncase              Make filename match case-sensitive\n"
-        "\n"
-        "  -c <needle>          Content substring to search for inside files\n"
-        "  --icase              Case-insensitive content match\n"
-        "\n"
-        "  --ext .a,.b          Only scan files whose extension is in the list (include the dot)\n"
-        "                       Example: --ext .cpp,.h,.hpp\n"
-        "  --max-bytes <N>      Skip files larger than N bytes (0 = no limit)\n"
-        "  -L                   Follow directory symlinks/junctions\n"
-        "\n"
-        "Performance & UX:\n"
-        "  -t <N>               Number of worker threads (default = HW concurrency; content scans may auto-bump)\n"
-        "  --text-only          Skip files that look binary (sniff first 8 KiB)\n"
-        "  --chunk-bytes <N>    Read chunk size for streaming (default 1048576)\n"
-        "  --mmap               Use memory-mapped I/O for files <= --mmap-max-bytes (default 64 MiB)\n"
-        "  --mmap-max-bytes <N> Max file size to mmap\n"
-        "  --no-spinner         Disable the live spinner/status line\n"
-        "\n"
-        "Help:\n"
-        "  -h, --help           Show this help and exit\n"
-        "\n"
-        "Examples:\n"
-        "  # Filename-only search (fast, no file IO beyond enumerate)\n"
-        "  " << exe << " C:/Projects -n \"*.cpp\" --ext .cpp,.h -t 16\n"
-        "\n"
-        "  # Content search (case-insensitive) in current directory, only logs/text up to 10 MiB\n"
-        "  " << exe << " -c \"FATAL\" --icase --ext .log,.txt --text-only --max-bytes 10485760 -t 24\n"
-        "\n"
-        "\n"
-        "  # Content search (case-insensitive), only logs/text up to 10 MiB\n"
-        "  " << exe << " C:/Logs -c \"FATAL\" --icase --ext .log,.txt --text-only --max-bytes 10485760 -t 24\n"
-        "\n"
-        "  # Content search with mmap and larger read chunks for SSDs\n"
-        "  " << exe << " C:/Repo -n \"*.cpp\" -c \"TODO:\" --icase --ext .cpp,.h --mmap --mmap-max-bytes 134217728 --chunk-bytes 4194304 -t 32\n"
-        "\n";
+BLITZFIND_NAME << " " << BLITZFIND_VERSION << " — fast multi-threaded filename & content finder\n"
+"\n"
+"Usage:\n"
+"  " << exe << " [root] [options]\n"
+"\n"
+"Core options:\n"
+"  -n <pattern>         Filename match using wildcards (*, ?) — case-insensitive by default\n"
+"                       Example: -n \"*.cpp\"\n"
+"  --nre <regex>        Filename match using ECMAScript regex\n"
+"                       Example: --nre \"^report_[0-9]+\\.csv$\"\n"
+"  --ncase              Make filename match case-sensitive\n"
+"\n"
+"  -c <needle>          Content substring to search for inside files\n"
+"  --icase              Case-insensitive content match\n"
+"\n"
+"  --ext .a,.b          Only scan files whose extension is in the list (include the dot)\n"
+"                       Example: --ext .cpp,.h,.hpp\n"
+"  --max-bytes <N>      Skip files larger than N bytes (0 = no limit)\n"
+"  -L                   Follow directory symlinks/junctions\n"
+"\n"
+"Performance & UX:\n"
+"  -t <N>               Number of worker threads (default = HW concurrency; content scans may auto-bump)\n"
+"  --text-only          Skip files that look binary (sniff first 8 KiB)\n"
+"  --chunk-bytes <N>    Read chunk size for streaming (default 1048576)\n"
+"  --mmap               Use memory-mapped I/O for files <= --mmap-max-bytes (default 64 MiB)\n"
+"  --mmap-max-bytes <N> Max file size to mmap\n"
+"  --no-spinner         Disable the live spinner/status line\n"
+"\n"
+"Meta:\n"
+"  -h, --help           Show this help and exit\n"
+"  -V, --version        Show version and exit\n"
+"\n"
+"Notes:\n"
+"  • If [root] is omitted or starts with a dash (options first), current directory is used.\n"
+"\n"
+"Examples:\n"
+"  # Filename-only search (fast, no file IO beyond enumerate)\n"
+"  " << exe << " C:/Projects -n \"*.cpp\" --ext .cpp,.h -t 16\n"
+"\n"
+"  # Content search (case-insensitive), only logs/text up to 10 MiB\n"
+"  " << exe << " C:/Logs -c \"FATAL\" --icase --ext .log,.txt --text-only --max-bytes 10485760 -t 24\n"
+"\n"
+"  # Content search with mmap and larger read chunks for SSDs\n"
+"  " << exe << " C:/Repo -n \"*.cpp\" -c \"TODO:\" --icase --ext .cpp,.h --mmap --mmap-max-bytes 134217728 --chunk-bytes 4194304 -t 32\n"
+"\n";
 }
 
 static Args parse_args(int argc, char** argv) {
     Args a;
 
-    // Pre-scan for -h/--help before anything else
+    // Pre-scan for meta flags
     for (int i = 1; i < argc; ++i) {
         std::string v = argv[i];
         if (v == "-h" || v == "--help") {
             a.show_help = true;
             return a;
         }
+        if (v == "-V" || v == "--version") {
+            a.show_version = true;
+            return a;
+        }
     }
 
-    // If no arguments beyond program name, assume current directory
-    if (argc < 2) {
+    // Default root = current directory if nothing passed, or if first arg is an option
+    if (argc < 2 || (argv[1][0] == '-')) {
         a.root = fs::current_path();
-        return a;
+    } else {
+        a.root = fs::path(argv[1]);
     }
 
-    // If first arg looks like an option, assume current dir as root
-    std::string firstArg = argv[1];
-    if (!firstArg.empty() && firstArg[0] == '-') {
-        a.root = fs::current_path();
-    }
-    else {
-        a.root = fs::path(firstArg);
-    }
-
-    for (int i = (firstArg[0] == '-' ? 1 : 2); i < argc; ++i) {
+    // Start parsing options after root (or from argv[1] if root was implicit)
+    int i = (argc >= 2 && argv[1][0] != '-') ? 2 : 1;
+    for (; i < argc; ++i) {
         std::string v = argv[i];
         auto need = [&](const char* opt)->std::string {
             if (i + 1 >= argc) {
@@ -428,7 +428,7 @@ static Args parse_args(int argc, char** argv) {
                 std::exit(2);
             }
             return argv[++i];
-            };
+        };
 
         if (v == "-n") { a.name_pattern = need("-n"); }
         else if (v == "--nre") { a.name_pattern = need("--nre"); a.name_is_regex = true; }
@@ -459,15 +459,15 @@ static Args parse_args(int argc, char** argv) {
             std::exit(2);
         }
     }
-
     return a;
 }
-
 
 // ------------ Main ------------
 int main(int argc, char** argv) {
 #if defined(_WIN32)
     SetConsoleOutputCP(CP_UTF8);
+
+    // Try to enable ANSI escape sequences on stderr (Windows 10+)
     HANDLE hErr = GetStdHandle(STD_ERROR_HANDLE);
     DWORD mode = 0;
     bool vt_enabled = false;
@@ -481,14 +481,13 @@ int main(int argc, char** argv) {
 
     Args args = parse_args(argc, argv);
 
+    if (args.show_version) {
+        std::cout << BLITZFIND_NAME << " " << BLITZFIND_VERSION << "\n";
+        return 0;
+    }
     if (args.show_help) {
         usage(argv[0]);
         return 0;
-    }
-
-    // Default root (should never be empty now)
-    if (args.root.empty()) {
-        args.root = fs::current_path();
     }
 
     const auto t0 = Steady::now();
@@ -502,9 +501,8 @@ int main(int argc, char** argv) {
     if (args.name_pattern) {
         if (args.name_is_regex) {
             name_rx = std::regex(*args.name_pattern,
-                args.name_icase ? std::regex::icase : std::regex::ECMAScript);
-        }
-        else {
+                                 args.name_icase ? std::regex::icase : std::regex::ECMAScript);
+        } else {
             name_rx = wildcard_to_regex(*args.name_pattern, !args.name_icase);
         }
     }
@@ -520,39 +518,37 @@ int main(int argc, char** argv) {
         csc.use_mmap = args.mmap;
         csc.mmap_max_bytes = args.mmap_max_bytes;
 
-        // Heuristic: for content scans, if user kept default threads, bump to ~2� cores (cap 64)
+        // Heuristic: content scans → if user left default threads, bump roughly 2× cores (cap 64)
         size_t hw = std::max(1u, std::thread::hardware_concurrency());
         if (args.threads == hw) args.threads = std::min<size_t>(hw * 2, 64);
-    }
-    else {
+    } else {
         csc.max_file_bytes = args.max_bytes;
     }
 
     // Output coordination
     std::mutex out_m;            // protects stdout match printing
     std::mutex status_m;         // protects spinner line writes
-    std::atomic<size_t> status_len{ 0 };
+    std::atomic<size_t> status_len{0};
 
-    auto clear_status_line = [&]() {
+    auto clear_status_line = [&](){
         std::lock_guard<std::mutex> sl(status_m);
         std::fprintf(stderr, "\r");
         if (vt_enabled) {
             std::fprintf(stderr, "\x1b[K"); // erase to end of line
-        }
-        else {
+        } else {
             size_t prev = status_len.load(std::memory_order_relaxed);
-            for (size_t i = 0; i < prev; ++i) std::fputc(' ', stderr);
+            for (size_t i=0; i<prev; ++i) std::fputc(' ', stderr);
             std::fprintf(stderr, "\r");
         }
         std::fflush(stderr);
-        };
+    };
 
     // Counters
-    std::atomic<uint64_t> files_seen{ 0 }, files_scanned{ 0 }, hits{ 0 };
+    std::atomic<uint64_t> files_seen{0}, files_scanned{0}, hits{0};
 
-    // Work queue and producer
+    // Work queue + producer
     WorkQueue<fs::path> queue;
-    std::thread producer([&] {
+    std::thread producer([&]{
         fs::directory_options opts = fs::directory_options::skip_permission_denied;
         if (args.follow_symlinks) opts |= fs::directory_options::follow_directory_symlink;
 
@@ -573,12 +569,12 @@ int main(int argc, char** argv) {
             queue.push(p);
         }
         queue.set_done();
-        });
+    });
 
     // Thread pool (owned via unique_ptr so we can join deterministically via reset())
     auto pool = std::make_unique<ThreadPool>(args.threads);
 
-    auto worker = [&] {
+    auto worker = [&]{
         fs::path p;
         while (queue.pop(p)) {
             bool matched = false;
@@ -606,7 +602,7 @@ int main(int argc, char** argv) {
 #if defined(_WIN32)
                 std::wstring w = p.native();
                 int len = WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, nullptr, 0, nullptr, nullptr);
-                std::string utf8(len - 1, '\0');
+                std::string utf8(len-1, '\0');
                 WideCharToMultiByte(CP_UTF8, 0, w.c_str(), -1, utf8.data(), len, nullptr, nullptr);
                 std::cout << utf8 << "\n";
 #else
@@ -615,15 +611,15 @@ int main(int argc, char** argv) {
                 hits++;
             }
         }
-        };
+    };
 
-    for (size_t i = 0; i < args.threads; ++i) pool->enqueue(worker);
+    for (size_t i=0; i<args.threads; ++i) pool->enqueue(worker);
 
     // Spinner
-    std::atomic<bool> spin_stop{ false };
+    std::atomic<bool> spin_stop{false};
     std::thread spinner;
     if (!args.no_spinner) {
-        spinner = std::thread([&] {
+        spinner = std::thread([&]{
             const char glyphs[] = "|/-\\";
             size_t gi = 0;
             using namespace std::chrono_literals;
@@ -631,29 +627,28 @@ int main(int argc, char** argv) {
             while (!spin_stop.load(std::memory_order_relaxed)) {
                 uint64_t seen = files_seen.load(std::memory_order_relaxed);
                 uint64_t scanned = files_scanned.load(std::memory_order_relaxed);
-                uint64_t mhits = hits.load(std::memory_order_relaxed);
+                uint64_t mhits   = hits.load(std::memory_order_relaxed);
                 long long elapsed = std::chrono::duration_cast<std::chrono::seconds>(Steady::now() - t0).count();
 
                 int n = std::snprintf(buf, sizeof(buf),
-                    "%c blitzfind: %llu files | %llu scanned | %llu matches | %llds",
-                    glyphs[gi % 4],
-                    (unsigned long long)seen,
-                    (unsigned long long)scanned,
-                    (unsigned long long)mhits,
-                    elapsed);
+                                      "%c %s: %llu files | %llu scanned | %llu matches | %llds",
+                                      glyphs[gi % 4], BLITZFIND_NAME,
+                                      (unsigned long long)seen,
+                                      (unsigned long long)scanned,
+                                      (unsigned long long)mhits,
+                                      elapsed);
                 if (n < 0) n = 0;
-                size_t len = static_cast<size_t>(std::min(n, (int)sizeof(buf) - 1));
+                size_t len = static_cast<size_t>(std::min(n, (int)sizeof(buf)-1));
 
                 {
                     std::lock_guard<std::mutex> sl(status_m);
                     std::fprintf(stderr, "\r%.*s", (int)len, buf);
                     if (vt_enabled) {
                         std::fprintf(stderr, "\x1b[K");
-                    }
-                    else {
+                    } else {
                         size_t prev = status_len.load(std::memory_order_relaxed);
                         if (prev > len) {
-                            for (size_t i = 0; i < prev - len; ++i) std::fputc(' ', stderr);
+                            for (size_t i=0; i<prev - len; ++i) std::fputc(' ', stderr);
                             std::fprintf(stderr, "\r%.*s", (int)len, buf);
                         }
                     }
@@ -670,11 +665,11 @@ int main(int argc, char** argv) {
             if (vt_enabled) std::fprintf(stderr, "\x1b[K");
             else {
                 size_t prev = status_len.load(std::memory_order_relaxed);
-                for (size_t i = 0; i < prev; ++i) std::fputc(' ', stderr);
+                for (size_t i=0; i<prev; ++i) std::fputc(' ', stderr);
                 std::fprintf(stderr, "\r");
             }
             std::fflush(stderr);
-            });
+        });
     }
 
     // ---- Shutdown order to guarantee clean summary after last path ----
@@ -683,18 +678,30 @@ int main(int argc, char** argv) {
 
     spin_stop = true;     // 3) stop spinner
     if (spinner.joinable()) spinner.join();
-    clear_status_line();  // 4) remove spinner line
+    // Clear spinner line
+    {
+        std::lock_guard<std::mutex> sl(status_m);
+        std::fprintf(stderr, "\r");
+        if (vt_enabled) std::fprintf(stderr, "\x1b[K");
+        else {
+            size_t prev = status_len.load(std::memory_order_relaxed);
+            for (size_t i=0; i<prev; ++i) std::fputc(' ', stderr);
+            std::fprintf(stderr, "\r");
+        }
+        std::fflush(stderr);
+    }
 
-    std::cout.flush();    // 5) ensure match lines are fully flushed
+    std::cout.flush();    // 4) ensure match lines are fully flushed
 
     const auto t1 = Steady::now();
-    auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
+    auto   ms  = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
     double sec = ms / 1000.0;
 
     // Summary
     std::lock_guard<std::mutex> lk(out_m);
-    std::cerr << "\n--- blitzfind summary ---\n";
-    std::cerr << "Files enumerated: " << files_seen.load() << "\n";
+    std::cerr << "\n--- " << BLITZFIND_NAME << " " << BLITZFIND_VERSION << " summary ---\n";
+    std::cerr << "Root:              " << args.root.string() << "\n";
+    std::cerr << "Files enumerated:  " << files_seen.load() << "\n";
     std::cerr << "Files scanned:     " << files_scanned.load() << "\n";
     std::cerr << "Matches:           " << hits.load() << "\n";
     std::cerr << "Elapsed:           " << ms << " ms (" << std::fixed << std::setprecision(3) << sec << " s)\n";
